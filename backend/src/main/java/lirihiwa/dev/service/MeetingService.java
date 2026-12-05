@@ -35,9 +35,13 @@ public class MeetingService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Audio file is empty");
         }
         Meeting meeting = findMeeting(meetingId);
+        if (meeting.getStatus() == MeetingStatus.PROCESSING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Meeting is being processed");
+        }
 
         String objectKey = fileStorageService.upload("meetings/" + meetingId, file);
         meeting.setAudioUrl(objectKey);
+        meeting.setStatus(MeetingStatus.CREATED);
 
         publishAfterCommit(new MeetingAudioUploadedEvent(meetingId, objectKey));
         return meeting;

@@ -64,7 +64,7 @@ public class NotificationService {
         }
 
         body.append("\nПолный протокол: ")
-                .append(baseUrl).append("/api/meetings/").append(meeting.getId()).append("/protocol\n");
+                .append(baseUrl).append("/#/meetings/").append(meeting.getId()).append("\n");
 
         String subject = hasText(task.getTopic())
                 ? "Поручение: " + task.getTopic() + " (совещание от " + date + ")"
