@@ -6,9 +6,13 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 @Component
 public class EmployeeMatcher {
+
+    private static final Set<String> ENDINGS =
+            Set.of("", "а", "я", "у", "ю", "е", "ы", "и", "ой", "ей", "ом", "ем", "ым", "им");
 
     private final EmployeeRepository employeeRepository;
 
@@ -27,18 +31,20 @@ public class EmployeeMatcher {
         if (rawAssignee == null || rawAssignee.isBlank()) {
             return List.of();
         }
-        String[] words = rawAssignee.trim().split("\\s+");
         List<Employee> active = employeeRepository.findByActiveTrue();
 
         List<Employee> byName = active.stream()
-                .filter(employee -> matchesAll(employee, words))
+                .filter(employee -> matches(employee, rawAssignee))
                 .toList();
 
         return byName.isEmpty() ? active : byName;
     }
 
-    private boolean matchesAll(Employee employee, String[] words) {
-        for (String word : words) {
+    /**
+     * Все слова из речи совпадают с именем, фамилией или отчеством сотрудника.
+     */
+    public boolean matches(Employee employee, String rawAssignee) {
+        for (String word : rawAssignee.trim().split("\\s+")) {
             if (!sameWord(employee.getFirstName(), word)
                     && !sameWord(employee.getLastName(), word)
                     && !sameWord(employee.getPatronymic(), word)) {
@@ -50,6 +56,7 @@ public class EmployeeMatcher {
 
     /**
      * Учитывает падежные окончания: "Ивану" ~ "Иван", "Маше" ~ "Маша".
+     * При этом "Иванов" не совпадает с "Иван" и "Иванович".
      */
     private boolean sameWord(String name, String word) {
         if (name == null || word == null) {
@@ -60,14 +67,9 @@ public class EmployeeMatcher {
         if (a.equals(b)) {
             return true;
         }
-        int min = Math.min(a.length(), b.length());
-        if (min < 3 || Math.abs(a.length() - b.length()) > 2) {
-            return false;
-        }
-        int prefix = 0;
-        while (prefix < min && a.charAt(prefix) == b.charAt(prefix)) {
-            prefix++;
-        }
-        return prefix >= min - 1;
+        String stem = a.matches(".*[аяйь]") ? a.substring(0, a.length() - 1) : a;
+        return stem.length() >= 3
+                && b.startsWith(stem)
+                && ENDINGS.contains(b.substring(stem.length()));
     }
 }

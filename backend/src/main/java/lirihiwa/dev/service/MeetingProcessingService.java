@@ -79,8 +79,6 @@ public class MeetingProcessingService {
                     segment.confidence()
             ));
         }
-
-        meeting.setStatus(MeetingStatus.COMPLETED);
     }
 
     @Transactional
