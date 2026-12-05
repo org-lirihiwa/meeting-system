@@ -62,6 +62,11 @@ public class MeetingController {
                 ));
     }
 
+    @PostMapping("/{id}/retry")
+    public Meeting retry(@PathVariable Long id) {
+        return meetingService.retry(id);
+    }
+
     @PostMapping(value = "/{id}/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Meeting uploadAudio(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
         return meetingService.uploadAudio(id, file);
