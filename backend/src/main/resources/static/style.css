@@ -56,3 +56,13 @@ button:disabled { opacity: .5; cursor: default; }
     .line { grid-template-columns: 70px minmax(0, 1fr); }
     .line span:last-child { grid-column: 1 / -1; }
 }
+#account { display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding: 0 24px; }
+#account .muted { color: #a9afac; }
+#account button { align-self: start; }
+.login { max-width: 340px; margin: 12vh auto 0; }
+.login form.grid { grid-template-columns: 1fr; }
+.guest header { display: none; }
+.guest .page { margin-left: 0; }
+@media (max-width: 900px) {
+    #account { flex-direction: row; align-items: center; justify-content: space-between; margin: 0; padding: 0 16px 12px; }
+}

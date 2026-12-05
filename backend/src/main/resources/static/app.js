@@ -3,6 +3,12 @@ const messageBox = document.getElementById('message');
 let pollTimer = null;
 let messageTimer = null;
 let renderId = 0;
+let user = null;
+
+const ROLES = {ADMIN: 'Администратор', SECRETARY: 'Секретарь', EMPLOYEE: 'Сотрудник'};
+// Это только скрывает лишние кнопки. Права проверяет сервер.
+const canEdit = () => user.role !== 'EMPLOYEE';
+const isAdmin = () => user.role === 'ADMIN';
 
 const STATUS = {
     CREATED: 'Создано', PROCESSING: 'Обрабатывается', COMPLETED: 'Готово', FAILED: 'Ошибка',
@@ -18,17 +24,28 @@ function el(tag, props = {}, ...children) {
 }
 
 async function api(path, method = 'GET', body) {
-    const options = {method};
-    if (body instanceof FormData) {
+    const options = {method, headers: {}};
+    if (method !== 'GET') {
+        // Токен защиты от CSRF меняется после входа и выхода, поэтому берём свежий.
+        const csrf = await (await fetch('/api/auth/csrf')).json();
+        options.headers[csrf.headerName] = csrf.token;
+    }
+    if (body instanceof FormData || body instanceof URLSearchParams) {
         options.body = body;
     } else if (body) {
         options.body = JSON.stringify(body);
-        options.headers = {'Content-Type': 'application/json'};
+        options.headers['Content-Type'] = 'application/json';
     }
     const response = await fetch('/api' + path, options);
     if (!response.ok) {
+        // Сессия закончилась: возвращаемся на страницу входа.
+        if (response.status === 401 && user) {
+            user = null;
+            render();
+        }
         const error = await response.json().catch(() => ({}));
-        throw new Error(error.message || error.error || 'Ошибка ' + response.status);
+        throw Object.assign(new Error(error.message || error.error || 'Ошибка ' + response.status),
+            {status: response.status});
     }
     return response.json();
 }
@@ -133,7 +150,7 @@ async function meetingsPage() {
             ['Обрабатывается', meetings.filter(m => m.status === 'PROCESSING').length],
             ['С ошибкой', meetings.filter(m => m.status === 'FAILED').length]
         ]),
-        section('Новое совещание', create),
+        canEdit() ? section('Новое совещание', create) : null,
         section('Все совещания', meetings.length
             ? table(['Название', 'Дата', 'Статус'], meetings.map(m => [
                 el('a', {href: '#/meetings/' + m.id, textContent: m.title}),
@@ -148,7 +165,8 @@ async function meetingsPage() {
 
 async function meetingPage(id) {
     const [meeting, protocol, employees] = await Promise.all([
-        api('/meetings/' + id), api(`/meetings/${id}/protocol`), api('/employees')
+        api('/meetings/' + id), api(`/meetings/${id}/protocol`),
+        canEdit() ? api('/employees') : []
     ]);
     const queued = meeting.status === 'CREATED' && meeting.audioUrl;
     const busy = queued || meeting.status === 'PROCESSING';
@@ -172,7 +190,7 @@ async function meetingPage(id) {
                     ? section('Обработка', el('p', {textContent: queued
                             ? 'Запись в очереди. Страница обновится сама.'
                             : 'Идёт распознавание и анализ. Страница обновится сама.'}))
-                    : audioSection(meeting, protocol),
+                    : canEdit() ? audioSection(meeting, protocol) : null,
                 protocol.speakers.length ? speakersSection(protocol.speakers, employees) : null)),
         protocol.transcripts.length ? transcriptSection(protocol.transcripts) : null
     ];
@@ -216,7 +234,12 @@ function audioSection(meeting, protocol) {
 }
 
 function speakersSection(speakers, employees) {
-    return section('Участники (по голосам в записи)', speakers.map(speaker => {
+    const title = 'Участники (по голосам в записи)';
+    if (!canEdit()) {
+        return section(title, speakers.map(s =>
+            el('p', {textContent: s.employeeName || s.displayName})));
+    }
+    return section(title, speakers.map(speaker => {
         const name = el('input', {value: speaker.displayName});
         const select = employeeSelect(employees, speaker.employeeId, 'Не сопоставлен');
         select.onchange = () => {
@@ -252,7 +275,7 @@ function taskCard(task, transcripts, employees) {
     ].filter(Boolean).join(' · ');
 
     let controls;
-    if (task.status === 'DRAFT') {
+    if (task.status === 'DRAFT' && canEdit()) {
         const select = employeeSelect(employees.filter(e => e.active), task.employeeId, 'Ответственный не определён');
         const confirmButton = button('Подтвердить и отправить письмо', async () => {
             await api(`/tasks/${task.id}/confirm`, 'POST');
@@ -330,23 +353,54 @@ async function employeesPage() {
         editor.replaceChildren(section(employee ? 'Изменить сотрудника' : 'Новый сотрудник', node));
     }
 
-    edit(null);
+    if (isAdmin()) edit(null);
     return [
         el('h1', {textContent: 'Сотрудники'}),
         editor,
-        section('Справочник', table(['ФИО', 'Должность', 'Территория', 'Email', 'Активен', ''],
+        section('Справочник', table(['ФИО', 'Должность', 'Территория', 'Email', 'Активен', isAdmin() ? '' : null].filter(h => h !== null),
             employees.map(e => [
                 [e.lastName, e.firstName, e.patronymic].filter(Boolean).join(' '),
                 e.position || '',
                 e.territory || '',
                 e.email,
                 e.active ? 'да' : 'нет',
-                button('Изменить', async () => {
+                isAdmin() ? button('Изменить', async () => {
                     edit(e);
                     editor.scrollIntoView({behavior: 'smooth'});
-                }, 'secondary')
-            ])))
+                }, 'secondary') : null
+            ].filter(cell => cell !== null))))
     ];
+}
+
+// ---------- Вход ----------
+
+function loginPage() {
+    const login = form([
+        field('Логин', 'username', {required: true, autocomplete: 'username'}),
+        field('Пароль', 'password', {type: 'password', required: true, autocomplete: 'current-password'})
+    ], 'Войти', async node => {
+        await api('/auth/login', 'POST', new URLSearchParams(new FormData(node)));
+        messageBox.hidden = true;
+        await render();
+    });
+    return el('div', {className: 'login'}, el('h1', {textContent: 'Протоколы совещаний'}), section('Вход', login));
+}
+
+function showAccount() {
+    document.body.classList.toggle('guest', !user);
+    const account = document.getElementById('account');
+    if (!user) return account.replaceChildren();
+    document.querySelector('nav a[href="#/employees"]').hidden = !canEdit();
+    account.replaceChildren(
+        el('div', {}, el('div', {textContent: user.username}),
+            el('div', {className: 'muted', textContent: ROLES[user.role]})),
+        button('Выйти', async () => {
+            await api('/auth/logout', 'POST');
+            user = null;
+            messageBox.hidden = true;
+            history.replaceState(null, '', location.pathname);
+            await render();
+        }, 'secondary'));
 }
 
 // ---------- Навигация ----------
@@ -358,7 +412,17 @@ async function render() {
     document.querySelectorAll('nav a').forEach(a => a.classList.toggle('active',
         a.hash === (page === 'employees' ? '#/employees' : '#/meetings')));
     try {
-        const content = page === 'employees' ? await employeesPage()
+        if (!user) {
+            const me = await api('/auth/me').catch(e => {
+                if (e.status !== 401) throw e;
+                return null;
+            });
+            if (current !== renderId) return;
+            user = me;
+        }
+        showAccount();
+        if (!user) return app.replaceChildren(loginPage());
+        const content = page === 'employees' && canEdit() ? await employeesPage()
             : page === 'meetings' && id ? await meetingPage(id)
                 : await meetingsPage();
         if (current !== renderId) return;
